@@ -120,6 +120,8 @@ def _load_torchmetrics_functionals():
             recall as tm_recall,
             f1_score as tm_f1_score,
             auroc as tm_auroc,
+            accuracy as tm_accuracy,
+            specificity as tm_specificity,
         )
     except Exception:  # pragma: no cover - fallback for older versions/layouts
         from torchmetrics.functional import (  # type: ignore
@@ -127,8 +129,10 @@ def _load_torchmetrics_functionals():
             recall as tm_recall,
             f1_score as tm_f1_score,
             auroc as tm_auroc,
+            accuracy as tm_accuracy,
+            specificity as tm_specificity,
         )
-    return tm_precision, tm_recall, tm_f1_score, tm_auroc
+    return tm_precision, tm_recall, tm_f1_score, tm_auroc, tm_accuracy, tm_specificity
 
 def _infer_task_and_num_classes(y_true: torch.Tensor, y_pred: torch.Tensor) -> Tuple[str, Optional[int]]:
     """Infer torchmetrics task ('binary' or 'multiclass') and num_classes."""
@@ -200,6 +204,32 @@ def auc_roc_fn(
         result = tm_auroc(preds=preds, target=y_true, task="multiclass", num_classes=num_classes, average="macro")
     return _to_float(result)
 
+def accuracy_fn(y_true: torch.Tensor, y_pred: torch.Tensor, average: str = "binary") -> float:
+    """Calculates accuracy using torchmetrics.
+    - For binary, ignores 'average' and uses task='binary'.
+    - For multiclass, passes 'average' (maps 'binary' -> 'macro').
+    """
+    *_, tm_accuracy, _ = _load_torchmetrics_functionals()
+    task, num_classes = _infer_task_and_num_classes(y_true, y_pred)
+    if task == "binary":
+        result = tm_accuracy(preds=y_pred, target=y_true, task="binary")
+    else:
+        result = tm_accuracy(preds=y_pred, target=y_true, task="multiclass", num_classes=num_classes, average="macro")
+    return _to_float(result)
+
+def specificity_fn(y_true: torch.Tensor, y_pred: torch.Tensor, average: str = "binary") -> float:
+    """Calculates specificity using torchmetrics.
+    - For binary, ignores 'average' and uses task='binary'.
+    - For multiclass, passes 'average' (maps 'binary' -> 'macro').
+    """
+    *_, _, tm_specificity = _load_torchmetrics_functionals()
+    task, num_classes = _infer_task_and_num_classes(y_true, y_pred)
+    if task == "binary":
+        result = tm_specificity(preds=y_pred, target=y_true, task="binary")
+    else:
+        result = tm_specificity(preds=y_pred, target=y_true, task="multiclass", num_classes=num_classes, average="macro")
+    return _to_float(result)
+
 def _gather_preds_and_labels(
     model: torch.nn.Module,
     dataloader: torch.utils.data.DataLoader,
@@ -248,6 +278,16 @@ def test_auc_roc(model: torch.nn.Module, dataloader: torch.utils.data.DataLoader
         y_pred_proba = all_probs
     return auc_roc_fn(all_labels, y_pred_proba, multi_class=multi_class, average=average)
 
+def test_accuracy(model: torch.nn.Module, dataloader: torch.utils.data.DataLoader, device: torch.device, average: str = 'binary') -> float:
+    """Tests accuracy for a PyTorch model on a test set."""
+    all_preds, all_labels = _gather_preds_and_labels(model, dataloader, device, return_probs=False)
+    return accuracy_fn(all_labels, all_preds, average=average)
+
+def test_specificity(model: torch.nn.Module, dataloader: torch.utils.data.DataLoader, device: torch.device, average: str = 'binary') -> float:
+    """Tests specificity for a PyTorch model on a test set."""
+    all_preds, all_labels = _gather_preds_and_labels(model, dataloader, device, return_probs=False)
+    return specificity_fn(all_labels, all_preds, average=average)
+
 def calculate_metric(
     model: torch.nn.Module, 
     dataloader: torch.utils.data.DataLoader, 
@@ -262,7 +302,7 @@ def calculate_metric(
         model: PyTorch model to evaluate
         dataloader: DataLoader containing test data
         device: Device to run evaluation on
-        metric: Which metric to calculate. Options: "precision", "recall", "f1score", "aucroc", "all"
+        metric: Which metric to calculate. Options: "precision", "recall", "f1score", "aucroc", "accuracy", "specificity", "all"
         average: Averaging method for multiclass metrics ("binary", "macro", "micro", "weighted")
         multi_class: Multi-class handling for AUC-ROC (kept for API compatibility)
     
@@ -287,7 +327,9 @@ def calculate_metric(
             "precision": precision_fn(all_labels, all_preds, average=average),
             "recall": recall_fn(all_labels, all_preds, average=average),
             "f1score": f1score_fn(all_labels, all_preds, average=average),
-            "aucroc": auc_roc_fn(all_labels, y_pred_proba, multi_class=multi_class, average=average)
+            "aucroc": auc_roc_fn(all_labels, y_pred_proba, multi_class=multi_class, average=average),
+            "accuracy": accuracy_fn(all_labels, all_preds, average=average),
+            "specificity": specificity_fn(all_labels, all_preds, average=average)
         }
         return metrics
     
@@ -303,8 +345,14 @@ def calculate_metric(
     elif metric == "aucroc":
         return test_auc_roc(model, dataloader, device, multi_class=multi_class, average=average)
     
+    elif metric == "accuracy":
+        return test_accuracy(model, dataloader, device, average=average)
+    
+    elif metric == "specificity":
+        return test_specificity(model, dataloader, device, average=average)
+    
     else:
-        raise ValueError(f"Unknown metric: {metric}. Choose from: 'precision', 'recall', 'f1score', 'aucroc', 'all'")
+        raise ValueError(f"Unknown metric: {metric}. Choose from: 'precision', 'recall', 'f1score', 'aucroc', 'accuracy', 'specificity', 'all'")
 
 
 
